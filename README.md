@@ -1,88 +1,119 @@
-# Morse Trainer for Nesso N1 (Two-Paddle Grove Input)
+# Morse Trainer for Nesso N1
 
-This project lets you practice Morse code with a two-paddle input:
+Practice Morse code with a single straight key, a two-paddle non-iambic paddle, or a two-paddle iambic keyer — switchable at runtime.
 
-- Dot paddle drives one GPIO HIGH while pressed
-- Dash paddle drives another GPIO HIGH while pressed
+Output appears in two places:
 
-The sketch decodes your keyed sequence into characters and also includes a practice mode with randomized target characters.
-
-Output is shown in two places:
-
-- Serial Monitor (always)
+- Serial Monitor (always active)
 - Nesso N1 onboard LCD (when `M5Unified` is installed)
 
 ## Files
 
-- `MorseTrainer.ino` - Arduino sketch
+| File               | Purpose                                |
+| ------------------ | -------------------------------------- |
+| `MorseTrainer.ino` | Main Arduino sketch                    |
+| `NESSO-N1.md`      | Nesso N1 hardware reference            |
+| `IAMBIC-MORSE.md`  | Background on iambic keying efficiency |
+| `TODO.md`          | Planned features                       |
 
 ## Wiring
 
-Use your Grove cable/breakout so the two signal wires map to two GPIOs on the Nesso N1.
+Connect your key(s) to the Grove PORT.A connector (HY2.0-4P) on the Nesso N1:
 
-1. Connect Grove GND to board GND
-2. Connect Grove VCC as required by your paddle interface
-3. Connect Dot signal to GPIO used by `DOT_PIN` (default `2`)
-4. Connect Dash signal to GPIO used by `DASH_PIN` (default `3`)
+| Grove wire | Colour | Nesso N1 signal | Function                  |
+| ---------- | ------ | --------------- | ------------------------- |
+| 1          | Black  | GND             | Ground                    |
+| 2          | Red    | 5 V             | Power                     |
+| 3          | White  | **G5 (GPIO 5)** | Dash paddle               |
+| 4          | Yellow | **G4 (GPIO 4)** | Dot paddle / straight key |
 
-Important:
+All signals are **active-low**: idle HIGH, key pressed/closed LOW.
 
-- The sketch expects each signal to be LOW when idle and HIGH when pressed.
-- If your interface is active-low, invert in hardware or adjust logic in code.
+For a straight key, connect only G4 (GPIO 4). G5 is ignored in `STRAIGHT` mode.
+
+If your paddle interface is active-high, invert in hardware (or with safe level shifting); do not invert the sketch logic without updating this file and `AGENTS.md`.
 
 ## Upload
 
-Before upload, install the display support library:
+To enable the LCD, install the library first:
 
-1. In Arduino IDE, open Library Manager
-2. Install `M5Unified` by M5Stack
+1. Arduino IDE → Library Manager → search `M5Unified` by M5Stack → Install
 
 Then:
 
-1. Open `MorseTrainer.ino` in Arduino IDE
-2. Select your Nesso N1 board profile and serial port
+1. Open `MorseTrainer.ino`
+2. Select the Nesso N1 board profile and your serial port
 3. Upload
-4. Open Serial Monitor at `115200` baud
+4. Open Serial Monitor at **115200 baud**
 
-At boot, the sketch prints whether LCD output is enabled or disabled.
+The sketch compiles and runs without `M5Unified`; it falls back to Serial-only output.
 
-## How It Works
+## Input Modes
 
-- Each paddle release appends `.` or `-`
-- After `LETTER_GAP_MS` of silence, the current sequence is decoded into a character
-- After a longer `WORD_GAP_MS`, a space is emitted
+| Mode       | Key(s)                | How it works                                                           |
+| ---------- | --------------------- | ---------------------------------------------------------------------- |
+| `STRAIGHT` | Single key on G4      | Hold time < 1.5 × DIT = dot; longer = dash                             |
+| `PADDLE`   | Dot on G4, Dash on G5 | Symbol registered on paddle release                                    |
+| `IAMBIC`   | Dot on G4, Dash on G5 | Keyer clock generates elements; squeezing alternates dot/dash (Mode A) |
 
-On the LCD you will see:
+Cycle through modes with the `i` serial command or the middle LCD button.
 
-- Current mode (`Decode` or `Practice`)
-- Current symbol buffer (`Input`)
-- Rolling decoded text (`Decoded`)
-- Practice target and score (in practice mode)
+## Timing Model
 
-Touch controls are shown as three buttons at the bottom of the LCD:
+All timing derives from one number — WPM:
 
-- `DECODE` switches to decode mode
-- `PRACT` switches to practice mode
-- `RESET` clears score and current buffers
+```
+DIT_MS   = 1200 / WPM       (element duration at chosen speed)
+DASH     = 3 × DIT_MS
+GAP      = 1 × DIT_MS       (between elements in iambic mode)
+LETTER   = 4 × DIT_MS       (silence before decoding a letter)
+WORD     = 9 × DIT_MS       (silence before inserting a space)
+```
 
-Tune these constants in `MorseTrainer.ino` if needed:
+Default WPM is 15. Change it with `w<n>` (e.g. `w20`).
 
-- `LETTER_GAP_MS`
-- `WORD_GAP_MS`
-- `DEBOUNCE_MS`
+## Serial Output
+
+The sketch echoes each element as it is confirmed:
+
+- `·` (UTF-8 middle dot) for a dot; optionally followed by `(NNms)` for straight-key hold time
+- `—` (UTF-8 em dash) for a dash
+- `-> X` when a letter is decoded to character `X`
+- `[word]` on a word boundary
+
+Example decode output:
+
+```
+  · · · -> S
+  - -> T
+  [word]
+  · - -> A
+  - · -> N
+```
+
+## LCD Touch Controls
+
+Three buttons appear at the bottom of the display:
+
+| Button                   | Action                        |
+| ------------------------ | ----------------------------- |
+| Left (`DECODE`/`PRACT`)  | Toggle decode / practice mode |
+| Middle (input mode name) | Cycle input mode              |
+| Right (`RESET`)          | Reset session                 |
 
 ## Serial Commands
 
-- `h` help
-- `d` decode mode (free keying)
-- `p` practice mode (prompts random target character)
-- `r` reset score and clear buffers
+| Command | Action                           |
+| ------- | -------------------------------- |
+| `h`     | Show help                        |
+| `d`     | Decode mode (free keying)        |
+| `p`     | Practice mode (scored targets)   |
+| `i`     | Cycle input mode                 |
+| `r`     | Reset session                    |
+| `w<n>`  | Set WPM, e.g. `w20` (range 5–40) |
 
-You can use either touch controls or serial commands; both drive the same internal mode/reset logic.
+## Nesso N1 Notes
 
-## Notes for Nesso N1
-
-If your board core does not support `INPUT_PULLDOWN`, the sketch falls back to plain `INPUT`.
-In that case, ensure your paddle interface provides a defined idle LOW level (external pulldown or driven logic).
-
-If `M5Unified` is not installed, the sketch still runs in Serial-only mode.
+- `LED_BUILTIN` resolves to `ExpanderPinError` on this board; the onboard LED is behind a PI4IOE5V6408 I/O expander and is not usable as a plain GPIO. The sketch provides no LED feedback.
+- `A0` is not declared. The sketch uses `esp_random()` for entropy (hardware TRNG).
+- If `INPUT_PULLUP` is unavailable, the sketch falls back to plain `INPUT`. Ensure your Grove interface holds the signal lines HIGH when idle.

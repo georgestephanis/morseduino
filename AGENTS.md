@@ -12,10 +12,22 @@ All sketch logic lives in a single file: `MorseTrainer.ino`. There is intentiona
 
 - Display output is **conditionally compiled** via `#if HAVE_M5UNIFIED`. Code touching `M5.Display` must always be inside that guard.
 - Serial output must **always remain active** — it is the fallback when no display is present.
-- Input is **always active-high** (idle LOW, pressed HIGH). Do not invert logic without updating the README wiring notes.
-- Symbols are registered on **paddle release** (not press). This is intentional — see comments in `updatePaddle()`.
-- Letter/word boundary detection is **purely time-based** using `LETTER_GAP_MS` and `WORD_GAP_MS`. These constants are deliberately tunable.
-- The `setMode()` function is the **single entry point** for mode changes. Don't call `currentMode =` directly elsewhere.
+- Input is **always active-low** (idle HIGH, pressed LOW). Do not invert logic without updating the README wiring notes.
+- Symbols are registered on **paddle release** in `INPUT_PADDLE` mode. In `INPUT_IAMBIC` mode symbols are committed by the keyer clock, not by release events. In `INPUT_STRAIGHT` mode symbols are committed on key release after measuring hold duration.
+- Letter/word boundary detection is **purely time-based** using `LETTER_GAP_MS` and `WORD_GAP_MS`, both derived from WPM via `updateTimingFromWpm()`.
+- The `setTrainerMode()` and `setInputMode()` functions are the **single entry points** for mode changes. Don't assign `trainerMode` or `inputMode` directly elsewhere.
+
+## Input Mode Architecture
+
+Three input modes share the same debounce helper (`debouncePaddle`) and symbol buffer (`appendSymbol`):
+
+| Mode             | Handler                | Symbol commitment                                           |
+| ---------------- | ---------------------- | ----------------------------------------------------------- |
+| `INPUT_STRAIGHT` | `updateStraightKey()`  | On release; hold < `STRAIGHT_THRESHOLD_MS` → dot, else dash |
+| `INPUT_PADDLE`   | `updatePaddleInputs()` | On paddle release (non-iambic)                              |
+| `INPUT_IAMBIC`   | `updateIambicKeyer()`  | By keyer state machine clock; Mode A (no trailing element)  |
+
+All timing constants derive from WPM: `DIT_MS = 1200 / WPM`. Changing WPM via `updateTimingFromWpm()` updates all timing constants atomically.
 
 ## Nesso N1 Hardware Gotchas
 
