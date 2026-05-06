@@ -28,13 +28,8 @@
 */
 
 #include <Arduino.h>
-
-#if __has_include(<M5Unified.h>)
 #include <M5Unified.h>
 #define HAVE_M5UNIFIED 1
-#else
-#define HAVE_M5UNIFIED 0
-#endif
 
 // ─────────────────────────────────────────────────────────────
 //  PIN ASSIGNMENTS
@@ -164,6 +159,12 @@ char lastPracticeResult[16] = "Ready";
 
 bool          displayDirty         = true;
 unsigned long lastDisplayRefreshAt = 0;
+// Hard cap on LCD redraw rate. Full-screen clears can flicker on the ST7789,
+// so we batch rapid state changes and draw at a steadier cadence.
+const unsigned long DISPLAY_MIN_REDRAW_MS = 100;  // ~10 FPS max
+// While keying, prioritize input polling over LCD redraws. Full-screen draws
+// can take long enough to miss short paddle events at higher speeds.
+const unsigned long DISPLAY_KEYING_PAUSE_MS = 30;
 
 // Touch UI cooldown — prevents double-firing on a single tap.
 bool          touchWasDown      = false;
@@ -297,9 +298,12 @@ void setPracticeResultText(const char *text) {
 
 void renderDisplay(bool force = false) {
 #if HAVE_M5UNIFIED
-  // Throttle redraws to avoid excessive SPI bus traffic.
+  // Throttle redraws to avoid excessive SPI bus traffic and visible flicker.
   unsigned long now = millis();
-  if (!force && !displayDirty && (now - lastDisplayRefreshAt) < 60) return;
+  if (!force) {
+    if ((now - lastDisplayRefreshAt) < DISPLAY_MIN_REDRAW_MS) return;
+    if (!displayDirty) return;
+  }
 
   M5.Display.startWrite();
   M5.Display.fillScreen(0x0000);
@@ -1008,5 +1012,12 @@ void loop() {
   handleTouchUI(nowMs);
   updateInputs(nowMs);
   flushLetterIfNeeded(nowMs);
-  renderDisplay(false);
+
+  // Skip LCD updates while a key is held (or immediately after symbol timing
+  // activity) so key sampling stays as responsive as possible.
+  bool anyKeyHeld = dotPaddle.stablePressed || dashPaddle.stablePressed;
+  bool recentlyKeyed = (lastSymbolAt > 0) && ((nowMs - lastSymbolAt) < DISPLAY_KEYING_PAUSE_MS);
+  if (!anyKeyHeld && !recentlyKeyed) {
+    renderDisplay(false);
+  }
 }
